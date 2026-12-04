@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.EntityFrameworkCore;
 using System.Text;
 using Postmaster.Api;
 
@@ -54,8 +55,26 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     });
 
 // Register custom services
-builder.Services.AddSingleton<IMessageStore, DiskMessageStore>(sp => 
-    new DiskMessageStore(builder.Configuration.GetConnectionString("MessageStorePath") ?? "./messages"));
+// Message storage (M10, TDS v2.0 §4.4): MessageStore:Provider=postgres selects
+// the org-standard PostgreSQL store (connection via DefaultConnection, which
+// OpenBao may rewrite at runtime like ERP.Host); the original disk store
+// remains the development default.
+if (string.Equals(builder.Configuration["MessageStore:Provider"], "postgres", StringComparison.OrdinalIgnoreCase))
+{
+    builder.Services.AddDbContext<PostmasterDbContext>((provider, options) =>
+    {
+        var configuration = provider.GetRequiredService<IConfiguration>();
+        var connectionString = configuration.GetConnectionString("DefaultConnection")
+            ?? "Host=localhost;Port=5432;Database=postmaster;Username=postgres;Password=postgres";
+        options.UseNpgsql(connectionString);
+    });
+    builder.Services.AddScoped<IMessageStore, PostgresMessageStore>();
+}
+else
+{
+    builder.Services.AddSingleton<IMessageStore, DiskMessageStore>(sp => 
+        new DiskMessageStore(builder.Configuration.GetConnectionString("MessageStorePath") ?? "./messages"));
+}
 builder.Services.AddSingleton<IMessageHandler, RuntimeMessageHandler>();
 builder.Services.AddSingleton<IPermissionHandler, JwtPermissionHandler>(sp => 
     new JwtPermissionHandler(builder.Configuration["Jwt:Key"] ?? "default-secret-key-for-development-only"));
@@ -65,6 +84,16 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
 var app = builder.Build();
+
+// Create the postmaster schema and messages table on first start
+// (EnsureCreated is the interim, mirroring ERP.Host until migrations land).
+if (string.Equals(app.Configuration["MessageStore:Provider"], "postgres", StringComparison.OrdinalIgnoreCase))
+{
+    using (var scope = app.Services.CreateScope())
+    {
+        scope.ServiceProvider.GetRequiredService<PostmasterDbContext>().Database.EnsureCreated();
+    }
+}
 
 // Configure the HTTP request pipeline
 if (app.Environment.IsDevelopment())
