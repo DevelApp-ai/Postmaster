@@ -20,6 +20,7 @@ The backend is implemented in C# and includes:
 - **IPermissionHandler**: Interface for handling permissions and group membership
 - **Message**: Class representing a message in the system
 - **DiskMessageStore**: Implementation of IMessageStore using file system storage
+- **PostgresMessageStore**: Implementation of IMessageStore using PostgreSQL (org standard, M10)
 - **MessageHub**: SignalR hub for real-time messaging
 
 ## Frontend Components
@@ -161,3 +162,14 @@ The message store uses the following folder structure:
 ```
 
 Each message is stored as a JSON file with the message ID as the filename.
+
+## PostgreSQL Storage (M10)
+
+`MessageStore:Provider=postgres` in the configuration switches the message store
+from the disk folders to the org-standard PostgreSQL database (connection string
+`DefaultConnection`, the same connection ERP.Host uses, rewritable by OpenBao at
+runtime). Messages live in the `postmaster` schema, `messages` table: one row per
+stored copy of a message (message id x owner type x owner id x direction), with
+the full message JSON in the `payload` column and a query index on
+owner/direction/timestamp. The schema is created at startup (EnsureCreated)
+until migrations land.
