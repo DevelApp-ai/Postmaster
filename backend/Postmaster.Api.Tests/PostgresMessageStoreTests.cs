@@ -193,7 +193,7 @@ public class PostgresMessageStoreTests
         public Task<bool> IsUserInGroupAsync(string userId, string groupName) => Task.FromResult(true);
 
         public Task<System.Collections.Generic.IEnumerable<string>> GetUserGroupsAsync(string userId)
-            => Task.FromResult(System.Collections.Generic.IEnumerable.Empty<string>());
+            => Task.FromResult(System.Linq.Enumerable.Empty<string>());
 
         public Task<System.Collections.Generic.IEnumerable<string>> GetGroupMembersAsync(string groupName)
             => Task.FromResult<System.Collections.Generic.IEnumerable<string>>(new[] { "alice", "bob" });

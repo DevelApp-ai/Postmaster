@@ -233,7 +233,7 @@ namespace Postmaster.Api
 
             var records = await query.OrderBy(record => record.Timestamp).ToListAsync();
             return records
-                .Select(record => JsonSerializer.Deserialize<Message>(record.Payload, JsonOptions)!) 
+                .Select(record => JsonSerializer.Deserialize<Message>(record.Payload, JsonOptions)!)
                 .ToList();
         }
     }
