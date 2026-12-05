@@ -22,6 +22,10 @@ module.exports = (env, argv) => {
           target: 'https://localhost:5001',
           ws: true,
           secure: false
+        },
+        '/schemas': {
+          target: 'https://localhost:5001',
+          secure: false
         }
       }
     },
