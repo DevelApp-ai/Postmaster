@@ -81,7 +81,7 @@ function App() {
           onError: (error) => console.error('Error', error),
           onConnected: () => console.log('Connected'),
           onDisconnected: () => console.log('Disconnected'),
-          onMessageReceived: (message) => console.log('Message received', message)
+          onMessageReceived: (message) => console.log('Message received:', message)
         }}
       />
     </div>
@@ -100,7 +100,7 @@ const postmaster = new PostmasterService({
   onError: (error) => console.error('Error', error),
   onConnected: () => console.log('Connected'),
   onDisconnected: () => console.log('Disconnected'),
-  onMessageReceived: (message) => console.log('Message received', message)
+  onMessageReceived: (message) => console.log('Message received:', message)
 });
 
 // Start the service
@@ -205,8 +205,8 @@ validates tokens via OIDC discovery + JWKS (RS256/ES256) with audience
 (`Jwt:Key`/`Jwt:Issuer`/`Jwt:Audience`) is kept unchanged.
 
 Deployment (Lars-side): Postmaster gets its own Zitadel application (JWT
-access tokens) and OpenBao policy, and is deployed next to ERP.Host behind the
-same ingress.
+access tokens) and OpenBao policy, and is deployed next to ERP.Host behind
+the same ingress.
 
 Note: the messaging permission layer (`JwtPermissionHandler`) still operates
 on the development symmetric key; aligning it with Zitadel claims lands with
@@ -231,3 +231,28 @@ the SignalR realtime fan-out part of M10.
   mirrors the bearer middleware - `Jwt:Authority` (Zitadel via OIDC
   discovery + JWKS, returning `sub` as the user identifier) or the
   development symmetric key (`Jwt:Key`), both read from configuration.
+
+## Frontend Schema-Driven Forms (M11)
+
+Per TDS v2.0 §4.5, the Postmaster React SPA renders its module data-entry
+forms from the plugins' JSON Schemas fetched through the BFF schema gateway
+(the same schemas that constrain the ERP database):
+
+- **Schema gateway client** (`frontend/src/api/schemaGateway.ts`): fetches
+  `GET /schemas/{module}.json` from the BFF with the current bearer token
+  (`SchemaGatewayClient`; the token comes from a `TokenProvider` hook, the
+  Zitadel PKCE login flow lands with the app-shell part of M11). Non-success
+  responses raise `SchemaGatewayError` carrying the HTTP status.
+- **Form rendering** (`frontend/src/schemaForm/SchemaForm.tsx`): the fetched
+  schema is rendered by the json-subschema-form React adapter
+  (`@json-subschema-form/core` + `@json-subschema-form/react`,
+  DevelApp-ai/json-subschema-form), which validates the data in the browser
+  against the schema as the user types; `SchemaForm` wraps `FormLogic` with a
+  submit panel that reports the `SubmitResult`.
+- **Load lifecycle** (`frontend/src/schemaForm/schemaFormMachine.ts`): an
+  XState machine owns idle -LOAD-> loading -(schema)-> ready with a retryable
+  loadError state, plus SUBMITTED/RESET transitions for the submit result.
+- **Frontend CI** (`.github/workflows/frontend-ci.yml`): typecheck
+  (`tsc --noEmit`), jest unit tests (ts-jest) and the webpack production
+  build run on the three org-standard runners. The repo has no
+  package-lock.json, so CI installs with `npm install`.

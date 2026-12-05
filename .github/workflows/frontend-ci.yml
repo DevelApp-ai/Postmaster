@@ -1,0 +1,51 @@
+name: Frontend CI
+
+# Postmaster frontend CI (M11, TDS v2.0 §4.5): typecheck, unit-test and
+# production-build the React SPA on the three org-standard runners. There is
+# no package-lock.json in the repo, so the install step uses npm install (the
+# dependency graph is pinned by the npm registry state, same convention as
+# the other frontend CI lanes in the org).
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '20'
+
+jobs:
+  build-and-test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v5
+
+    - name: Setup Node
+      uses: actions/setup-node@v5
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+
+    - name: Install dependencies
+      run: npm install --no-fund --no-audit
+
+    - name: Typecheck
+      run: npm run typecheck
+
+    - name: Run unit tests
+      run: npm test
+
+    - name: Build production bundle
+      run: npm run build
