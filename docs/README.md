@@ -28,7 +28,7 @@ The backend is implemented in C# and includes:
 The frontend is implemented in TypeScript with React and XState:
 
 - **PostmasterClient**: React component for messaging UI
-- **PostmasterService**: Non-React service for messaging operations
+- **PostmasterService**: Non-React service for non-React applications
 - **postmasterMachine**: XState machine for state management
 - **types.ts**: TypeScript type definitions
 
@@ -66,7 +66,7 @@ npm install @microsoft/signalr xstate @xstate/react react react-dom
 ```
 
 2. Add the frontend files to your project
-3. Use the PostmasterClient component in your React application:
+3. Use the PostmasterClient component in your application:
 
 ```tsx
 import { PostmasterClient } from './PostmasterClient';
@@ -78,7 +78,7 @@ function App() {
         config={{
           hubUrl: '/hub',
           tokenProvider: () => 'your-auth-token',
-          onError: (error) => console.error(error),
+          onError: (error) => console.error('Error', error),
           onConnected: () => console.log('Connected'),
           onDisconnected: () => console.log('Disconnected'),
           onMessageReceived: (message) => console.log('Message received', message)
@@ -97,7 +97,7 @@ import { PostmasterService } from './PostmasterService';
 const postmaster = new PostmasterService({
   hubUrl: '/hub',
   tokenProvider: () => 'your-auth-token',
-  onError: (error) => console.error(error),
+  onError: (error) => console.error('Error', error),
   onConnected: () => console.log('Connected'),
   onDisconnected: () => console.log('Disconnected'),
   onMessageReceived: (message) => console.log('Message received', message)
@@ -173,3 +173,41 @@ stored copy of a message (message id x owner type x owner id x direction), with
 the full message JSON in the `payload` column and a query index on
 owner/direction/timestamp. The schema is created at startup (EnsureCreated)
 until migrations land.
+
+## ErpLight BFF (M10)
+
+Per TDS v2.0 §4.4, Postmaster.Api is ErpLight's gateway / backend-for-frontend.
+The BFF surface is a YARP reverse proxy configured in the `ReverseProxy`
+configuration section:
+
+- **Reverse proxy**: `/api/{**catch-all}` forwards to ERP.Host plugin
+  endpoints (`IEndpointContributor` surface). The cluster destination is
+  `ReverseProxy:Clusters:erp-host:Destinations:host:Address` (development
+  default `http://localhost:5100/`). The caller's `Authorization` header is
+  forwarded untouched, so ERP.Host re-validates the token and enforces the
+  per-plugin `Plugin-{module}` policies downstream.
+- **Schema gateway**: `GET /schemas/{module}.json` is rewritten to ERP.Host's
+  `GET /api/{module}/schema`, so the SPA can fetch the plugin-exposed draft
+  2020-12 JSON Schemas without knowing the host topology.
+- **Identity injection**: after authentication, the gateway strips any
+  inbound `X-User-Id` / `X-User-Name` headers and injects the validated
+  identity (`sub`, `preferred_username`) upstream, so identity headers are
+  always gateway-controlled.
+- **Authorization**: both route groups require an authenticated user
+  (`RequireAuthenticatedUser` policy).
+
+### Zitadel JWT validation
+
+With `Jwt:Authority` set to the Zitadel instance URL, the bearer middleware
+validates tokens via OIDC discovery + JWKS (RS256/ES256) with audience
+`Jwt:Audience`; `preferred_username` is the name claim. Without
+`Jwt:Authority`, the original development symmetric-key mode
+(`Jwt:Key`/`Jwt:Issuer`/`Jwt:Audience`) is kept unchanged.
+
+Deployment (Lars-side): Postmaster gets its own Zitadel application (JWT
+access tokens) and OpenBao policy, and is deployed next to ERP.Host behind the
+same ingress.
+
+Note: the messaging permission layer (`JwtPermissionHandler`) still operates
+on the development symmetric key; aligning it with Zitadel claims lands with
+the SignalR realtime fan-out part of M10.
