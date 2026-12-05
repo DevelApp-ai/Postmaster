@@ -49,3 +49,49 @@ jobs:
 
     - name: Build production bundle
       run: npm run build
+
+  # TEMP diagnostics job (M11 1/2): capture the npm install output and post
+  # the relevant lines to the PR. REMOVE BEFORE MERGE.
+  temp-diagnose-install:
+    name: TEMP diagnose npm install
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v5
+
+    - name: Setup Node
+      uses: actions/setup-node@v5
+      with:
+        node-version: '20'
+
+    - name: Diagnose npm install
+      run: |
+        set +e
+        npm install --no-fund --no-audit > /tmp/npm-install.log 2>&1
+        echo "INSTALL_EXIT=$?" >> "$GITHUB_ENV"
+
+    - name: Post install log excerpt to PR
+      uses: actions/github-script@v8
+      with:
+        script: |
+          const fs = require('fs');
+          const log = fs.readFileSync('/tmp/npm-install.log', 'utf8');
+          const keep = [];
+          for (const line of log.split('\n')) {
+            if (/error|warn|404|ERESOLVE|notarget|no matching|Could not resolve|While resolving|deprecated/i.test(line)) {
+              keep.push(line);
+            }
+          }
+          let body = 'TEMP npm install diagnostics (auto-posted; this job must be removed before merge). Install exit code: ' + process.env.INSTALL_EXIT + '\n\nFiltered lines:\n\n```\n' + keep.join('\n').slice(0, 20000) + '\n```\n\nRaw log tail:\n\n```\n' + log.slice(-4000) + '\n```';
+          await github.rest.issues.createComment({
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            issue_number: context.issue.number,
+            body: body.slice(0, 24000),
+          });
