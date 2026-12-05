@@ -1,8 +1,8 @@
 name: CI
 
 # TEMPORARY diagnostics job for the M10 PR: runs the test suite on ubuntu with
-# the detailed console logger and posts the filtered output to the pull
-# request. MUST be reverted before merging (restore main's ci.yml).
+# the detailed console logger and Debug auth logging, then posts the filtered
+# output to the pull request. MUST be reverted before merging.
 
 on:
   push:
@@ -59,6 +59,8 @@ jobs:
     - name: Run tests with detailed output
       run: |
         set +e
+        export Logging__LogLevel__Default=Debug
+        export Logging__LogLevel__Microsoft__AspNetCore__Authentication=Debug
         dotnet test backend/Postmaster.Api.Tests/Postmaster.Api.Tests.csproj --configuration Release --logger "console;verbosity=detailed" > test-output.log 2>&1
         echo "TEST_EXIT=$?" >> "$GITHUB_ENV"
         exit 0
@@ -78,12 +80,18 @@ jobs:
           }
           const lines = log.split('\n');
           const keep = [];
-          const re = /^\s*(Passed|Failed|Skipped)\b|^\s+at\s|Error Message|Stack Trace|Total tests:|Failed!|Passed!|Assert\.|Assert |Exception|error MSB|error CS|Build FAILED|Test Run|The active test run aborted\./i;
+          const re = /^\s*(Passed|Failed|Skipped)\b|^\s+at\s|Error Message|Stack Trace|Total tests:|Failed!|Passed!|Assert\.|Assert |Exception|error MSB|error CS|Build FAILED|Test Run|IDX\d+|invalid_token|Bearer was|was not authenticated|AuthenticationScheme/i;
           for (const line of lines) {
             if (re.test(line)) keep.push(line);
           }
-          const tail = lines.slice(-60);
-          let body = '### Test diagnostics (temporary job)\n\n**Matched lines:**\n\n```\n' + keep.join('\n') + '\n```\n\n**Log tail (last 60 lines):**\n\n```\n' + tail.join('\n') + '\n```\n\n(TEST_EXIT=' + process.env.TEST_EXIT + ', run ' + process.env.GITHUB_SERVER_URL + '/' + process.env.GITHUB_REPOSITORY + '/actions/runs/' + process.env.GITHUB_RUN_ID + ')';
+          for (let i = 0; i < lines.length; i++) {
+            if (/IDX\d+|invalid_token|Bearer was unable|authentication failed/i.test(lines[i])) {
+              for (let j = Math.max(0, i - 2); j <= Math.min(lines.length - 1, i + 8); j++) {
+                if (!keep.includes(lines[j])) keep.push(lines[j]);
+              }
+            }
+          }
+          let body = '### Test diagnostics (temporary job)\n\n**Matched lines:**\n\n```\n' + keep.join('\n') + '\n```\n';
           if (body.length > 22000) body = body.slice(0, 22000);
           if (context.issue.number) {
             await github.rest.issues.createComment({
