@@ -211,3 +211,23 @@ same ingress.
 Note: the messaging permission layer (`JwtPermissionHandler`) still operates
 on the development symmetric key; aligning it with Zitadel claims lands with
 the SignalR realtime fan-out part of M10.
+
+### Realtime fan-out (M10)
+
+- **SignalR hub** (`/hub`, JWT bearer; browsers pass `access_token` in the
+  query string): the hub user identifier is the token's `sub` claim (Zitadel
+  subject; the inbound-mapped `nameid` and `Identity.Name` are fallbacks),
+  matching the `X-User-Id` header the reverse proxy injects upstream.
+- **Service fan-out endpoints** (authenticated, for ERP.Host-side services):
+  `POST /rt/notify/user/{userId}` and `POST /rt/notify/group/{groupName}`
+  persist the notification via service-to-user / service-to-group routing
+  (offline users receive it on their next hub connect) and push it to the
+  connected clients; `POST /rt/broadcast` pushes an ephemeral instance-wide
+  broadcast; `GET /rt/health` reports the realtime status with the live
+  hub connection count.
+- **Client events**: `ReceiveMessage` (direct user notifications),
+  `ReceiveGroupMessage` (group fan-out) and `ReceiveBroadcast` (instance-wide).
+- **Permission layer** (`JwtPermissionHandler`): token validation now
+  mirrors the bearer middleware - `Jwt:Authority` (Zitadel via OIDC
+  discovery + JWKS, returning `sub` as the user identifier) or the
+  development symmetric key (`Jwt:Key`), both read from configuration.
