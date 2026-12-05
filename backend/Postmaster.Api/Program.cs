@@ -3,6 +3,7 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.EntityFrameworkCore;
 using System.Text;
 using Postmaster.Api;
+using Postmaster.Api.Services;
 using Yarp.ReverseProxy.Configuration;
 using Yarp.ReverseProxy.Transforms;
 
@@ -11,6 +12,11 @@ var builder = WebApplication.CreateBuilder(args);
 // Add services to the container
 builder.Services.AddControllers();
 builder.Services.AddSignalR();
+
+// Realtime fan-out (M10, TDS v2.0 §4.4): pushes routed messages out to
+// connected SignalR clients over the MessageHub hub context; the /rt service
+// endpoints below drive it.
+builder.Services.AddSingleton<IRealtimeNotifier, SignalRRealtimeNotifier>();
 
 // Add CORS
 builder.Services.AddCors(options =>
@@ -117,8 +123,12 @@ else
         new DiskMessageStore(builder.Configuration.GetConnectionString("MessageStorePath") ?? "./messages"));
 }
 builder.Services.AddSingleton<IMessageHandler, RuntimeMessageHandler>();
-builder.Services.AddSingleton<IPermissionHandler, JwtPermissionHandler>(sp => 
-    new JwtPermissionHandler(builder.Configuration["Jwt:Key"] ?? "default-secret-key-for-development-only"));
+// Messaging permission layer (M10, TDS v2.0 §4.4): the permission handler
+// validates tokens from configuration - Jwt:Authority (Zitadel via OIDC
+// discovery + JWKS, returning "sub" as the user identifier) or the
+// development symmetric key - mirroring the bearer middleware above.
+builder.Services.AddSingleton<IPermissionHandler, JwtPermissionHandler>(sp =>
+    new JwtPermissionHandler(sp.GetRequiredService<IConfiguration>()));
 
 // Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
 builder.Services.AddEndpointsApiExplorer();
@@ -196,6 +206,73 @@ app.MapHub<MessageHub>("/hub");
 
 // BFF surface (M10): ERP.Host plugin endpoints + schema gateway.
 app.MapReverseProxy();
+
+// Realtime fan-out surface (M10, TDS v2.0 §4.4): authenticated services
+// (ERP.Host) push notifications through Postmaster to connected SignalR
+// clients. User and group notifications are persisted first via the
+// service-to-user / service-to-group routing, so offline users receive
+// them on their next hub connect; broadcasts are ephemeral.
+app.MapPost("/rt/notify/user/{userId}", async (
+    string userId,
+    Message message,
+    IMessageHandler messageHandler,
+    IRealtimeNotifier notifier,
+    System.Security.Claims.ClaimsPrincipal caller) =>
+{
+    message.SenderId = caller.FindFirst("sub")?.Value
+        ?? caller.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+        ?? caller.Identity?.Name
+        ?? "service";
+    message.SenderType = SenderType.Service;
+    message.RecipientId = userId;
+    message.RecipientType = RecipientType.User;
+
+    await messageHandler.HandleOutgoingMessageAsync(message);
+    await notifier.NotifyUserAsync(userId, message);
+    return Results.Accepted($"/rt/notify/user/{userId}", message.Id);
+}).RequireAuthorization("RequireAuthenticatedUser");
+
+app.MapPost("/rt/notify/group/{groupName}", async (
+    string groupName,
+    Message message,
+    IMessageHandler messageHandler,
+    IRealtimeNotifier notifier,
+    System.Security.Claims.ClaimsPrincipal caller) =>
+{
+    message.SenderId = caller.FindFirst("sub")?.Value
+        ?? caller.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+        ?? caller.Identity?.Name
+        ?? "service";
+    message.SenderType = SenderType.Service;
+    message.RecipientId = groupName;
+    message.RecipientType = RecipientType.Group;
+
+    await messageHandler.HandleOutgoingMessageAsync(message);
+    await notifier.NotifyGroupAsync(groupName, message);
+    return Results.Accepted($"/rt/notify/group/{groupName}", message.Id);
+}).RequireAuthorization("RequireAuthenticatedUser");
+
+app.MapPost("/rt/broadcast", async (
+    Message message,
+    IRealtimeNotifier notifier,
+    System.Security.Claims.ClaimsPrincipal caller) =>
+{
+    message.SenderId = caller.FindFirst("sub")?.Value
+        ?? caller.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+        ?? caller.Identity?.Name
+        ?? "service";
+    message.SenderType = SenderType.Service;
+
+    await notifier.BroadcastAsync(message);
+    return Results.Accepted("/rt/broadcast", message.Id);
+}).RequireAuthorization("RequireAuthenticatedUser");
+
+app.MapGet("/rt/health", () =>
+{
+    // Realtime health (M10, TDS v2.0 §4.4): reports the live hub connection
+    // count alongside the overall status for monitoring dashboards
+    return Results.Json(new { status = "ok", connectedUsers = MessageHub.ConnectedUserCount });
+}).RequireAuthorization("RequireAuthenticatedUser");
 
 app.Run();
 

@@ -1,10 +1,9 @@
-
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
+using System.Security.Claims;
 using System.Threading.Tasks;
 
 namespace Postmaster.Api
@@ -37,12 +36,48 @@ namespace Postmaster.Api
         }
 
         /// <summary>
+        /// Resolves the messaging user identifier from the caller's claims.
+        /// Zitadel tokens carry the stable identifier in "sub"; the mapped
+        /// ClaimTypes.NameIdentifier covers inbound claim mapping, and
+        /// Identity.Name is the development fallback. This matches the
+        /// X-User-Id header the BFF reverse proxy injects upstream (M10).
+        /// </summary>
+        /// <param name="user">The authenticated caller principal</param>
+        /// <returns>The user identifier for message routing</returns>
+        private static string GetUserId(System.Security.Claims.ClaimsPrincipal user)
+        {
+            return user?.FindFirst("sub")?.Value
+                ?? user?.FindFirst(ClaimTypes.NameIdentifier)?.Value
+                ?? user?.Identity?.Name
+                ?? string.Empty;
+        }
+
+        /// <summary>
+        /// Tries to get the current SignalR connection id for a connected user
+        /// </summary>
+        /// <param name="userId">The user identifier</param>
+        /// <param name="connectionId">The connection id, if the user is connected</param>
+        /// <returns>True if the user has a live connection, otherwise false</returns>
+        public static bool TryGetUserConnection(string userId, out string connectionId)
+        {
+            return _userConnectionMap.TryGetValue(userId, out connectionId);
+        }
+
+        /// <summary>
+        /// Gets the number of users with a live SignalR connection
+        /// </summary>
+        public static int ConnectedUserCount
+        {
+            get { return _userConnectionMap.Count; }
+        }
+
+        /// <summary>
         /// Handles client connection
         /// </summary>
         /// <returns>Task representing the asynchronous operation</returns>
         public override async Task OnConnectedAsync()
         {
-            var userId = Context.User.Identity.Name;
+            var userId = GetUserId(Context.User);
             var connectionId = Context.ConnectionId;
 
             // Map the user to their connection
@@ -68,8 +103,8 @@ namespace Postmaster.Api
         /// <returns>Task representing the asynchronous operation</returns>
         public override async Task OnDisconnectedAsync(Exception exception)
         {
-            var userId = Context.User.Identity.Name;
-            
+            var userId = GetUserId(Context.User);
+
             // Remove the user from the connection map
             _userConnectionMap.TryRemove(userId, out _);
 
@@ -85,8 +120,8 @@ namespace Postmaster.Api
         [Authorize]
         public async Task SendToUser(string recipientId, string content)
         {
-            var senderId = Context.User.Identity.Name;
-            
+            var senderId = GetUserId(Context.User);
+
             // Create the message
             var message = new Message
             {
@@ -116,8 +151,8 @@ namespace Postmaster.Api
         [Authorize]
         public async Task<Message> SendToService(string serviceName, string content)
         {
-            var senderId = Context.User.Identity.Name;
-            
+            var senderId = GetUserId(Context.User);
+
             // Create the message
             var message = new Message
             {
@@ -133,12 +168,12 @@ namespace Postmaster.Api
 
             // Process the message with the service handler
             var response = await _messageHandler.ProcessServiceMessageAsync(serviceName, message);
-            
+
             // If there's a response, route it back to the user
             if (response != null)
             {
                 await _messageStore.RouteServiceToUserMessageAsync(serviceName, senderId, response);
-                
+
                 // Send the response directly to the user
                 await Clients.Caller.SendAsync("ReceiveMessage", response);
             }
@@ -155,15 +190,15 @@ namespace Postmaster.Api
         [Authorize]
         public async Task SendToGroup(string groupName, string content)
         {
-            var senderId = Context.User.Identity.Name;
-            
+            var senderId = GetUserId(Context.User);
+
             // Check if user is a member of the group
             var isMember = await _permissionHandler.IsUserInGroupAsync(senderId, groupName);
             if (!isMember)
             {
                 throw new HubException("You are not a member of this group");
             }
-            
+
             // Create the message
             var message = new Message
             {
@@ -179,7 +214,7 @@ namespace Postmaster.Api
 
             // Broadcast to the group
             await _messageHandler.BroadcastGroupMessageAsync(groupName, message, _permissionHandler);
-            
+
             // Send to all connected clients in the group
             await Clients.Group(groupName).SendAsync("ReceiveGroupMessage", groupName, message);
         }
@@ -202,7 +237,7 @@ namespace Postmaster.Api
         [Authorize]
         public async Task<IEnumerable<Message>> GetUnreadMessages()
         {
-            var userId = Context.User.Identity.Name;
+            var userId = GetUserId(Context.User);
             return await _messageStore.GetUserMessagesAsync(userId, true, unreadOnly: true);
         }
 
@@ -215,7 +250,7 @@ namespace Postmaster.Api
         [Authorize]
         public async Task<IEnumerable<Message>> GetUserMessages(bool isInbound, DateTime? fromDate = null)
         {
-            var userId = Context.User.Identity.Name;
+            var userId = GetUserId(Context.User);
             return await _messageStore.GetUserMessagesAsync(userId, isInbound, fromDate);
         }
     }
