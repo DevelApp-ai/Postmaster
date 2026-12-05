@@ -3,6 +3,8 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.EntityFrameworkCore;
 using System.Text;
 using Postmaster.Api;
+using Yarp.ReverseProxy.Configuration;
+using Yarp.ReverseProxy.Transforms;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -26,17 +28,39 @@ builder.Services.AddCors(options =>
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
-        options.TokenValidationParameters = new TokenValidationParameters
+        // Zitadel JWT validation (M10, TDS v2.0 §4.4): with Jwt:Authority set,
+        // tokens are validated against the Zitadel instance (OIDC discovery +
+        // JWKS, RS256/ES256) using the configured audience - the production
+        // topology. Without Jwt:Authority the original development
+        // symmetric-key path below is kept unchanged.
+        var authority = builder.Configuration["Jwt:Authority"];
+        if (!string.IsNullOrEmpty(authority))
         {
-            ValidateIssuer = true,
-            ValidateAudience = true,
-            ValidateLifetime = true,
-            ValidateIssuerSigningKey = true,
-            ValidIssuer = builder.Configuration["Jwt:Issuer"],
-            ValidAudience = builder.Configuration["Jwt:Audience"],
-            IssuerSigningKey = new SymmetricSecurityKey(
-                Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"] ?? "default-secret-key-for-development-only"))
-        };
+            options.Authority = authority;
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidateIssuer = true,
+                ValidateAudience = true,
+                ValidAudience = builder.Configuration["Jwt:Audience"],
+                ValidateLifetime = true,
+                ValidateIssuerSigningKey = true,
+                NameClaimType = "preferred_username"
+            };
+        }
+        else
+        {
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidateIssuer = true,
+                ValidateAudience = true,
+                ValidateLifetime = true,
+                ValidateIssuerSigningKey = true,
+                ValidIssuer = builder.Configuration["Jwt:Issuer"],
+                ValidAudience = builder.Configuration["Jwt:Audience"],
+                IssuerSigningKey = new SymmetricSecurityKey(
+                    Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"] ?? "default-secret-key-for-development-only"))
+            };
+        }
 
         // Configure SignalR to use JWT tokens
         options.Events = new JwtBearerEvents
@@ -53,6 +77,14 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             }
         };
     });
+
+// Named authorization policy for the reverse-proxy routes (M10): the proxy
+// surface is authenticated-user only; ERP.Host still enforces the
+// per-plugin Plugin-{module} policies on the forwarded request.
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy("RequireAuthenticatedUser", policy => policy.RequireAuthenticatedUser());
+});
 
 // Register custom services
 // Message storage (M10, TDS v2.0 §4.4): MessageStore:Provider=postgres selects
@@ -83,6 +115,49 @@ builder.Services.AddSingleton<IPermissionHandler, JwtPermissionHandler>(sp =>
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
+// ErpLight BFF reverse proxy (M10, TDS v2.0 §4.4): routes and clusters come
+// from the ReverseProxy configuration section - /api/{**catch-all} passes
+// through to ERP.Host plugin endpoints, and /schemas/{module}.json is
+// rewritten to the host's /api/{module}/schema endpoint (schema gateway).
+// The caller's Authorization header is forwarded untouched (ERP.Host
+// re-validates and enforces the per-plugin policies); the validated identity
+// is injected upstream as X-User-Id / X-User-Name headers after stripping
+// any inbound copies, so upstream identity headers are always
+// gateway-controlled.
+builder.Services.AddReverseProxy()
+    .LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"))
+    .AddTransforms(transformsContext =>
+    {
+        transformsContext.AddRequestTransform(requestContext =>
+        {
+            var user = requestContext.HttpContext.User;
+            if (user.Identity?.IsAuthenticated == true)
+            {
+                // "sub" is checked both raw and as the mapped
+                // ClaimTypes.NameIdentifier because inbound claim mapping is
+                // enabled by default; Zitadel tokens carry "sub" and
+                // "preferred_username".
+                var userId = user.FindFirst("sub")?.Value
+                    ?? user.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                    ?? user.Identity.Name;
+                var userName = user.FindFirst("preferred_username")?.Value
+                    ?? user.FindFirst("name")?.Value
+                    ?? user.Identity.Name;
+                requestContext.ProxyRequest.Headers.Remove("X-User-Id");
+                requestContext.ProxyRequest.Headers.Remove("X-User-Name");
+                if (!string.IsNullOrEmpty(userId))
+                {
+                    requestContext.ProxyRequest.Headers.TryAddWithoutValidation("X-User-Id", userId);
+                }
+                if (!string.IsNullOrEmpty(userName))
+                {
+                    requestContext.ProxyRequest.Headers.TryAddWithoutValidation("X-User-Name", userName);
+                }
+            }
+            return ValueTask.CompletedTask;
+        });
+    });
+
 var app = builder.Build();
 
 // Create the postmaster schema and messages table on first start
@@ -110,5 +185,12 @@ app.UseAuthorization();
 app.MapControllers();
 app.MapHub<MessageHub>("/hub");
 
+// BFF surface (M10): ERP.Host plugin endpoints + schema gateway.
+app.MapReverseProxy();
+
 app.Run();
 
+/// <summary>
+/// Exposes the top-level Program class for WebApplicationFactory in tests.
+/// </summary>
+public partial class Program { }
