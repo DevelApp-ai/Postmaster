@@ -13,14 +13,15 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="8.0.0" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="8.0.0" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="6.6.2" />
-    <!-- Must stay on the 7.x line: Microsoft.AspNetCore.Authentication.JwtBearer 8.0.0
-         is built against Microsoft.IdentityModel 7.x. Mixing System.IdentityModel.Tokens.Jwt
-         8.x with Protocols.OpenIdConnect 7.x makes the OIDC discovery document get only
-         partially read, so jwks_uri is ignored, no signing keys are loaded, and Zitadel
+    <!-- Must stay on the 7.x line, aligned with the Microsoft.IdentityModel 7.0.3 that
+         Microsoft.AspNetCore.Authentication.JwtBearer 8.0.0 pulls in via
+         Microsoft.IdentityModel.Protocols.OpenIdConnect 7.0.3. Mixing System.IdentityModel.
+         Tokens.Jwt 8.x with Protocols.OpenIdConnect 7.x makes the OIDC discovery document get
+         only partially read, so jwks_uri is ignored, no signing keys are loaded, and Zitadel
          RS256 tokens fail with "The signature key was not found" (IDX10500/IDX10501).
          All IdentityModel assemblies must share one version (see AzureAD/azure-activedirectory-
          identitymodel-extensions-for-dotnet#2513). -->
-    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="7.0.0" />
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="7.0.3" />
     <PackageReference Include="Yarp.ReverseProxy" Version="2.3.0" />
   </ItemGroup>
 
