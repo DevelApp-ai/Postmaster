@@ -1,8 +1,8 @@
 name: CI
 
 # TEMPORARY diagnostics job for the M10 PR: runs the test suite on ubuntu with
-# the detailed console logger and Debug auth logging, then posts the filtered
-# output to the pull request. MUST be reverted before merging.
+# the detailed console logger and posts the filtered output to the pull
+# request. MUST be reverted before merging.
 
 on:
   push:
@@ -79,19 +79,15 @@ jobs:
             return;
           }
           const lines = log.split('\n');
-          const keep = [];
-          const re = /^\s*(Passed|Failed|Skipped)\b|^\s+at\s|Error Message|Stack Trace|Total tests:|Failed!|Passed!|Assert\.|Assert |Exception|error MSB|error CS|Build FAILED|Test Run|IDX\d+|invalid_token|Bearer was|was not authenticated|AuthenticationScheme/i;
-          for (const line of lines) {
-            if (re.test(line)) keep.push(line);
-          }
+          const keepSet = new Set();
+          const re = /^\s*(Passed|Failed|Skipped)\b|Error Message|Stack Trace|Total tests:|Failed!|Passed!|Test Run|IDX\d+|invalid_token|status=|kid=|jwks=|Exception|error CS|error MSB|Build FAILED/i;
           for (let i = 0; i < lines.length; i++) {
-            if (/IDX\d+|invalid_token|Bearer was unable|authentication failed/i.test(lines[i])) {
-              for (let j = Math.max(0, i - 2); j <= Math.min(lines.length - 1, i + 8); j++) {
-                if (!keep.includes(lines[j])) keep.push(lines[j]);
-              }
+            if (re.test(lines[i])) {
+              for (let j = i; j <= Math.min(lines.length - 1, i + 5); j++) keepSet.add(j);
             }
           }
-          let body = '### Test diagnostics (temporary job)\n\n**Matched lines:**\n\n```\n' + keep.join('\n') + '\n```\n';
+          const keep = [...keepSet].sort((a, b) => a - b).map(i => lines[i]);
+          let body = '### Test diagnostics (temporary job)\n\n**Matched lines (+5 context):**\n\n```\n' + keep.join('\n') + '\n```\n';
           if (body.length > 22000) body = body.slice(0, 22000);
           if (context.issue.number) {
             await github.rest.issues.createComment({
