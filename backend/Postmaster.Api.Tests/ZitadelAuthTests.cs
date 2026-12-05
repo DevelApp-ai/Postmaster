@@ -35,7 +35,8 @@ public class ZitadelAuthTests
         using var response = await client.SendAsync(request);
 
         // Assert
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(HttpStatusCode.OK == response.StatusCode,
+            $"status={response.StatusCode}; wwwAuthenticate={string.Join(" | ", response.Headers.WwwAuthenticate.Select(h => h.Parameter ?? h.Scheme))}");
         Assert.Contains("/api/orders/schema", erp.SeenPaths);
         Assert.Equal("1001", erp.LastEcho["xUserId"]);
     }
