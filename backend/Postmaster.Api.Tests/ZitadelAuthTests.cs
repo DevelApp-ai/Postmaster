@@ -1,4 +1,5 @@
 using System;
+using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -35,8 +36,13 @@ public class ZitadelAuthTests
         using var response = await client.SendAsync(request);
 
         // Assert
-        Assert.True(HttpStatusCode.OK == response.StatusCode,
-            $"status={response.StatusCode}; wwwAuthenticate={string.Join(" | ", response.Headers.WwwAuthenticate.Select(h => h.Parameter ?? h.Scheme))}");
+        var decoded = new JwtSecurityTokenHandler().ReadJwtToken(token);
+        using (var jwksClient = new HttpClient())
+        {
+            var jwksText = await jwksClient.GetStringAsync(zitadel.BaseUrl + "/.well-known/jwks.json");
+            Assert.True(HttpStatusCode.OK == response.StatusCode,
+                $"status={response.StatusCode}; kid={decoded.Header.Kid}; alg={decoded.Header.Alg}; typ={decoded.Header.Typ}; jwks={jwksText}");
+        }
         Assert.Contains("/api/orders/schema", erp.SeenPaths);
         Assert.Equal("1001", erp.LastEcho["xUserId"]);
     }
