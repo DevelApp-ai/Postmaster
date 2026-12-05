@@ -1,8 +1,9 @@
 name: CI
 
-# TEMPORARY diagnostics job for the M10 PR: runs the test suite on ubuntu with
-# the detailed console logger and posts the filtered output to the pull
-# request. MUST be reverted before merging (restore main's ci.yml).
+# Postmaster backend CI (M10, TDS v2.0 §4.4): build + test the API and its
+# test project on the three org-standard runners. Postmaster is an app, not
+# a NuGet package, so there is no package/sign/publish chain here; the app
+# image pipeline lands with the Kubernetes topology milestone (M13).
 
 on:
   push:
@@ -40,58 +41,3 @@ jobs:
 
     - name: Run tests
       run: dotnet test backend/Postmaster.Api.Tests/Postmaster.Api.Tests.csproj --no-build --configuration Release --verbosity normal
-
-  test-diagnostics:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
-
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v5
-
-    - name: Setup .NET
-      uses: actions/setup-dotnet@v5
-      with:
-        dotnet-version: ${{ env.DOTNET_VERSION }}
-
-    - name: Run tests with detailed output
-      run: |
-        set +e
-        dotnet test backend/Postmaster.Api.Tests/Postmaster.Api.Tests.csproj --configuration Debug --logger "console;verbosity=detailed" > test-output.log 2>&1
-        echo "TEST_EXIT=$?" >> "$GITHUB_ENV"
-        exit 0
-
-    - name: Post test output to PR
-      if: always()
-      uses: actions/github-script@v8
-      with:
-        script: |
-          const fs = require('fs');
-          let log = '';
-          try {
-            log = fs.readFileSync('test-output.log', 'utf8');
-          } catch (e) {
-            core.info('test-output.log not found: ' + e.message);
-            return;
-          }
-          const lines = log.split('\n');
-          const keep = [];
-          const re = /^\s*(Passed|Failed|Skipped)\b|^\s+at\s|Error Message|Stack Trace|Total tests:|Failed!|Passed!|Failed \(|Assert\.|Assert |Exception|error MSB|error CS|Build FAILED|Test Run|Data collector|The active test run aborted\./i;
-          for (const line of lines) {
-            if (re.test(line)) keep.push(line);
-          }
-          const tail = lines.slice(-60);
-          let body = '### Test diagnostics (temporary job)\n\n**Matched lines:**\n\n```\n' + keep.join('\n') + '\n```\n\n**Log tail (last 60 lines):**\n\n```\n' + tail.join('\n') + '\n```\n\n(TEST_EXIT=' + process.env.TEST_EXIT + ', run ' + process.env.GITHUB_SERVER_URL + '/' + process.env.GITHUB_REPOSITORY + '/actions/runs/' + process.env.GITHUB_RUN_ID + ')';
-          if (body.length > 22000) body = body.slice(0, 22000);
-          if (context.issue.number) {
-            await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-              body: body
-            });
-          } else {
-            core.info('No PR associated; skipping comment.');
-          }

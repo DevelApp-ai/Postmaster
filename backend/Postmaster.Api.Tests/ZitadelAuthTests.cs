@@ -67,6 +67,10 @@ public class ZitadelAuthTests
         {
             builder.UseSetting("Jwt:Authority", zitadel.BaseUrl);
             builder.UseSetting("Jwt:Audience", audience);
+
+            // The fake Zitadel serves discovery + JWKS over plain HTTP on a
+            // loopback socket; production keeps the secure HTTPS default.
+            builder.UseSetting("Jwt:RequireHttpsMetadata", "false");
             builder.UseSetting(
                 "ReverseProxy:Clusters:erp-host:Destinations:host:Address",
                 erp.BaseUrl + "/");

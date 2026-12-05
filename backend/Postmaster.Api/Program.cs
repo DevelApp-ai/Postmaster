@@ -37,6 +37,15 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         if (!string.IsNullOrEmpty(authority))
         {
             options.Authority = authority;
+
+            // The production Zitadel instance is HTTPS, where the middleware's
+            // secure RequireHttpsMetadata default applies. Integration tests
+            // run a fake authority on a plain-HTTP loopback socket and opt
+            // out with Jwt:RequireHttpsMetadata=false.
+            options.RequireHttpsMetadata = !string.Equals(
+                builder.Configuration["Jwt:RequireHttpsMetadata"],
+                "false",
+                StringComparison.OrdinalIgnoreCase);
             options.TokenValidationParameters = new TokenValidationParameters
             {
                 ValidateIssuer = true,
