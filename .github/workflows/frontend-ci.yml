@@ -61,6 +61,11 @@ jobs:
         npm run build --workspace @json-subschema-form/react
         node scripts/prepare-publish.mjs --only core
         node scripts/prepare-publish.mjs --only react
+        # The built dists only import react and @json-subschema-form/core; drop
+        # the jsf workspace node_modules so webpack/tsc/jest resolve those from
+        # the Postmaster frontend's own node_modules (single react copy, single
+        # @types/react) instead of the vendor tree.
+        rm -rf node_modules packages/*/node_modules
 
     - name: Install dependencies
       shell: bash
