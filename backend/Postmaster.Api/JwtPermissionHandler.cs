@@ -4,28 +4,39 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Linq;
 using System.Security.Claims;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Configuration;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 
 
 namespace Postmaster.Api
 {
     /// <summary>
-    /// Implementation of IPermissionHandler using JWT tokens for authentication and authorization
+    /// Implementation of IPermissionHandler using JWT tokens for authentication and authorization.
+    /// Token validation mirrors the bearer middleware (M10, TDS v2.0 §4.4):
+    /// with Jwt:Authority set, tokens are validated against the Zitadel
+    /// instance via OIDC discovery + JWKS (production topology); otherwise the
+    /// development symmetric-key path runs unchanged. The user identifier is
+    /// the "sub" claim (Zitadel subject), which matches the X-User-Id header
+    /// the BFF reverse proxy injects upstream.
     /// </summary>
     public class JwtPermissionHandler : IPermissionHandler
     {
-        private readonly string _secretKey;
+        private readonly IConfiguration _configuration;
         private readonly Dictionary<string, List<string>> _groupMemberships = new Dictionary<string, List<string>>();
         private readonly Dictionary<string, Dictionary<string, List<PermissionType>>> _userPermissions = new Dictionary<string, Dictionary<string, List<PermissionType>>>();
+        private ConfigurationManager<OpenIdConnectConfiguration> _configurationManager;
 
         /// <summary>
         /// Initializes a new instance of the JwtPermissionHandler class
         /// </summary>
-        /// <param name="secretKey">Secret key for JWT token validation</param>
-        public JwtPermissionHandler(string secretKey)
+        /// <param name="configuration">Application configuration (Jwt:Authority, Jwt:Audience, Jwt:Key, Jwt:RequireHttpsMetadata)</param>
+        public JwtPermissionHandler(IConfiguration configuration)
         {
-            _secretKey = secretKey ?? throw new ArgumentNullException(nameof(secretKey));
+            _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         }
 
         /// <inheritdoc />
@@ -132,32 +143,76 @@ namespace Postmaster.Api
         }
 
         /// <inheritdoc />
-        public Task<string> ValidateTokenAsync(string token)
+        public async Task<string> ValidateTokenAsync(string token)
         {
             if (string.IsNullOrEmpty(token)) throw new ArgumentNullException(nameof(token));
 
             try
             {
-                var tokenHandler = new JwtSecurityTokenHandler();
-                var key = Encoding.ASCII.GetBytes(_secretKey);
-                
-                tokenHandler.ValidateToken(token, new TokenValidationParameters
+                // Zitadel mode (M10): validate against the instance via OIDC
+                // discovery + JWKS, mirroring the bearer middleware
+                var authority = _configuration["Jwt:Authority"];
+                if (!string.IsNullOrEmpty(authority))
+                {
+                    if (_configurationManager == null)
+                    {
+                        _configurationManager = new ConfigurationManager<OpenIdConnectConfiguration>(
+                            authority.TrimEnd('/') + "/.well-known/openid-configuration",
+                            new OpenIdConnectConfigurationRetriever(),
+                            new HttpDocumentRetriever
+                            {
+                                // Plain-HTTP loopback authorities are a test
+                                // fixture; production keeps the HTTPS default
+                                RequireHttps = !string.Equals(
+                                    _configuration["Jwt:RequireHttpsMetadata"],
+                                    "false",
+                                    StringComparison.OrdinalIgnoreCase)
+                            });
+                    }
+
+                    var openIdConfiguration = await _configurationManager.GetConfigurationAsync(CancellationToken.None);
+                    var tokenHandler = new JwtSecurityTokenHandler();
+                    var principal = tokenHandler.ValidateToken(token, new TokenValidationParameters
+                    {
+                        ValidateIssuer = true,
+                        ValidIssuer = openIdConfiguration.Issuer,
+                        ValidateAudience = true,
+                        ValidAudience = _configuration["Jwt:Audience"],
+                        ValidateLifetime = true,
+                        ValidateIssuerSigningKey = true,
+                        IssuerSigningKeys = openIdConfiguration.SigningKeys,
+                        ClockSkew = TimeSpan.FromMinutes(1)
+                    }, out var validatedToken);
+
+                    var jwtToken = (JwtSecurityToken)validatedToken;
+
+                    // "sub" is checked both raw and as the inbound-mapped
+                    // ClaimTypes.NameIdentifier because JwtSecurityTokenHandler
+                    // maps inbound claims by default
+                    return jwtToken.Claims.FirstOrDefault(
+                        claim => claim.Type == "sub" || claim.Type == ClaimTypes.NameIdentifier)?.Value;
+                }
+
+                // Development symmetric-key mode (unchanged behavior)
+                var key = Encoding.ASCII.GetBytes(_configuration["Jwt:Key"] ?? "default-secret-key-for-development-only");
+
+                var symmetricHandler = new JwtSecurityTokenHandler();
+                var symmetricPrincipal = symmetricHandler.ValidateToken(token, new TokenValidationParameters
                 {
                     ValidateIssuerSigningKey = true,
                     IssuerSigningKey = new SymmetricSecurityKey(key),
                     ValidateIssuer = false,
                     ValidateAudience = false,
                     ClockSkew = TimeSpan.Zero
-                }, out SecurityToken validatedToken);
+                }, out var symmetricValidatedToken);
 
-                var jwtToken = (JwtSecurityToken)validatedToken;
-                var userId = jwtToken.Claims.First(x => x.Type == "nameid").Value;
-
-                return Task.FromResult(userId);
+                var symmetricJwt = (JwtSecurityToken)symmetricValidatedToken;
+                return symmetricJwt.Claims.FirstOrDefault(
+                    claim => claim.Type == "nameid" || claim.Type == "sub")?.Value;
             }
             catch
             {
-                return Task.FromResult<string>(null);
+                return await Task.FromResult<string>(null);
             }
         }
 
@@ -230,7 +285,7 @@ namespace Postmaster.Api
         }
 
         /// <summary>
-        /// Generates a JWT token for a user
+        /// Generates a JWT token for a user (development symmetric-key mode)
         /// </summary>
         /// <param name="userId">The user identifier</param>
         /// <param name="expireMinutes">Token expiration time in minutes</param>
@@ -240,7 +295,7 @@ namespace Postmaster.Api
             if (string.IsNullOrEmpty(userId)) throw new ArgumentNullException(nameof(userId));
 
             var tokenHandler = new JwtSecurityTokenHandler();
-            var key = Encoding.ASCII.GetBytes(_secretKey);
+            var key = Encoding.ASCII.GetBytes(_configuration["Jwt:Key"] ?? "default-secret-key-for-development-only");
             var tokenDescriptor = new SecurityTokenDescriptor
             {
                 Subject = new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, userId) }),
