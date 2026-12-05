@@ -2,9 +2,15 @@ name: Frontend CI
 
 # Postmaster frontend CI (M11, TDS v2.0 §4.5): typecheck, unit-test and
 # production-build the React SPA on the three org-standard runners. There is
-# no package-lock.json in the repo, so the install step uses npm install (the
-# dependency graph is pinned by the npm registry state, same convention as
-# the other frontend CI lanes in the org).
+# no package-lock.json in the repo, so the install step uses npm install.
+#
+# The @json-subschema-form/* v0.1.0 packages are not on npmjs.org yet
+# (trusted-publisher registrations pending, DevelApp-ai/json-subschema-form#34),
+# so this lane checks out the pinned v0.1.0 tag of json-subschema-form, builds
+# the core+react dists and installs them through file: instead of the registry.
+# Once the packages are published on npm, delete the jsf checkout/build steps
+# and the "npm pkg set" rewrite below; the package.json deps stay "^0.1.0" and
+# resolve from the registry again.
 
 on:
   push:
@@ -17,6 +23,7 @@ permissions:
 
 env:
   NODE_VERSION: '20'
+  JSF_REF: 'v0.1.0'
 
 jobs:
   build-and-test:
@@ -33,13 +40,36 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v5
 
+    - name: Checkout json-subschema-form (pinned release tag)
+      uses: actions/checkout@v5
+      with:
+        repository: DevelApp-ai/json-subschema-form
+        ref: ${{ env.JSF_REF }}
+        path: frontend/vendor/json-subschema-form
+
     - name: Setup Node
       uses: actions/setup-node@v5
       with:
         node-version: ${{ env.NODE_VERSION }}
 
+    - name: Build the jsf core+react dists from source
+      shell: bash
+      working-directory: frontend/vendor/json-subschema-form
+      run: |
+        npm install --no-fund --no-audit
+        npm run build --workspace @json-subschema-form/core
+        npm run build --workspace @json-subschema-form/react
+        node scripts/prepare-publish.mjs --only core
+        node scripts/prepare-publish.mjs --only react
+
     - name: Install dependencies
-      run: npm install --no-fund --no-audit
+      shell: bash
+      run: |
+        npm pkg set \
+          "dependencies.@json-subschema-form/core=file:vendor/json-subschema-form/packages/core" \
+          "dependencies.@json-subschema-form/react=file:vendor/json-subschema-form/packages/react" \
+          "overrides.@json-subschema-form/core=file:vendor/json-subschema-form/packages/core"
+        npm install --no-fund --no-audit
 
     - name: Typecheck
       run: npm run typecheck

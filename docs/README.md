@@ -1,3 +1,4 @@
+
 # Postmaster Implementation
 
 This is a complete implementation of the Postmaster messaging system, a runtime extendable C# website using SignalR for real-time messaging. The implementation includes both backend and frontend components that can be integrated into your development environment.
@@ -255,4 +256,10 @@ forms from the plugins' JSON Schemas fetched through the BFF schema gateway
 - **Frontend CI** (`.github/workflows/frontend-ci.yml`): typecheck
   (`tsc --noEmit`), jest unit tests (ts-jest) and the webpack production
   build run on the three org-standard runners. The repo has no
-  package-lock.json, so CI installs with `npm install`.
+  package-lock.json, so CI installs with `npm install`. The
+  `@json-subschema-form/*` v0.1.0 packages are not on npmjs.org yet
+  (trusted-publisher registration pending,
+  DevelApp-ai/json-subschema-form#34), so the lane checks out the pinned
+  `v0.1.0` tag of json-subschema-form, builds the core+react dists and
+  installs them via `file:`; the `package.json` dependencies stay `^0.1.0`
+  and resolve from npm once the packages are published.
