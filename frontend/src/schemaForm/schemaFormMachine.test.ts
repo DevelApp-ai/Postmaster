@@ -1,3 +1,4 @@
+
 import { interpret, Interpreter } from 'xstate';
 import type { State } from 'xstate';
 import { createSchemaFormMachine, SchemaFormContext, SchemaFormEvent } from './schemaFormMachine';
@@ -19,7 +20,7 @@ const testSchema: JsonSchema = {
 
 const okResult: SubmitResult = { ok: true, errors: [], data: { name: 'bolt' } };
 
-type MachineService = Interpreter<SchemaFormContext, any, SchemaFormEvent>;
+type MachineService = Interpreter<SchemaFormContext, any, SchemaFormEvent, any, any>;
 
 /**
  * Resolves when the interpreter reaches a state matching the predicate.
