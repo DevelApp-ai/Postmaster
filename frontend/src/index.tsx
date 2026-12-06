@@ -1,50 +1,21 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { PostmasterClient } from '../PostmasterClient';
-import { SchemaFormModule } from './schemaForm/SchemaFormModule';
-import { SchemaGatewayClient } from './api/schemaGateway';
+import { AppShell } from './appShell/AppShell';
+import { loadConfig } from './config';
 import './css/main.css';
 
-// Schema gateway client (M11, TDS v2.0 §4.5). Created once at module scope so
-// it keeps a stable identity: the schema-form machine re-loads a module's
-// form whenever the gateway instance or module id changes. Same-origin calls
-// hit the Postmaster BFF (/schemas/{module}.json); in webpack dev mode the
-// dev-server proxies /schemas to the API, like the existing /hub proxy.
-const schemaGateway = new SchemaGatewayClient('', () => localStorage.getItem('auth_token') || '');
+// SPA runtime configuration (M11 app-shell part, TDS v2.0 §4.5): the
+// embedded config carries the MessageHub URL and, when the instance runs
+// against Zitadel, the OIDC authority/client of the postmaster-spa client
+// for the PKCE login; without it the app shell runs in development mode.
+const config = loadConfig();
 
-// Example of how to use the PostmasterClient component
-const App = () => {
-  return (
-    <div className="app-container">
-      <header>
-        <h1>Postmaster Messaging</h1>
-      </header>
-      
-      <main>
-        <PostmasterClient 
-          config={{
-            hubUrl: '/hub',
-            tokenProvider: () => localStorage.getItem('auth_token') || '',
-            onError: (error) => console.error('Postmaster error:', error),
-            onConnected: () => console.log('Connected to Postmaster hub'),
-            onDisconnected: () => console.log('Disconnected from Postmaster hub'),
-            onMessageReceived: (message) => console.log('New message received:', message)
-          }}
-        />
-        <SchemaFormModule gateway={schemaGateway} moduleId="products" />
-      </main>
-      
-      <footer>
-        <p>Powered by Postmaster - Runtime Extendable Messaging</p>
-      </footer>
-    </div>
-  );
-};
-
-// Render the app
+// Render the ErpLight app shell: PKCE login, module navigation with
+// schema-driven forms over the BFF schema gateway, messaging and the
+// realtime feed.
 const root = ReactDOM.createRoot(document.getElementById('root') as HTMLElement);
 root.render(
   <React.StrictMode>
-    <App />
+    <AppShell oidc={config.oidc} hubUrl={config.hubUrl} />
   </React.StrictMode>
 );

@@ -3,7 +3,18 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Postmaster Messaging</title>
+  <title>Postmaster — ErpLight</title>
+  <script>
+    // SPA runtime configuration (M11 app shell, TDS v2.0 §4.5). The optional
+    // oidc block enables the Zitadel PKCE login; with no oidc configured
+    // the app runs in development mode (paste a dev token on the login
+    // panel). Example:
+    // window.__POSTMASTER_CONFIG__ = {
+    //   hubUrl: '/hub',
+    //   oidc: { authority: 'https://id.example.org', clientId: 'postmaster-spa' }
+    // };
+    window.__POSTMASTER_CONFIG__ = { hubUrl: '/hub' };
+  </script>
 </head>
 <body>
   <div id="root"></div>
