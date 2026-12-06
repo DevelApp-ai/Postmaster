@@ -135,8 +135,11 @@ export function createRealtimeMachine(connect: RealtimeConnectionFactory) {
             connecting: {
               on: {
                 CONNECTED: 'connected',
+                // Absolute id: connectionLost is a root-level sibling of
+                // live, not a child of live, so a relative target would
+                // resolve against live and not find it.
                 CONNECTION_FAILED: {
-                  target: 'connectionLost',
+                  target: '#realtime.connectionLost',
                   actions: assign({ error: (_, event) => event.error }),
                 },
               },
