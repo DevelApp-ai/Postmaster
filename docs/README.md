@@ -263,3 +263,47 @@ forms from the plugins' JSON Schemas fetched through the BFF schema gateway
   `v0.1.0` tag of json-subschema-form, builds the core+react dists and
   installs them via `file:`; the `package.json` dependencies stay `^0.1.0`
   and resolve from npm once the packages are published.
+
+## Frontend App Shell, PKCE Login and Realtime Feed (M11)
+
+The app-shell part completes M11 (TDS v2.0 §4.5): the SPA gets its shell
+(`frontend/src/appShell/`), the Zitadel login and the realtime feed.
+
+- **PKCE login** (`frontend/src/auth/`): the OIDC authorization-code flow
+  with PKCE (S256, RFC 7636) runs straight against the Zitadel OAuth v2
+  endpoints of the configured authority. `pkce.ts` provides the code
+  verifier/challenge and state generation (Web Crypto; the S256 mapping is
+  pinned to the RFC 7636 appendix B vector in the unit tests), `oidc.ts`
+  builds the authorization request, parses the redirect callback and
+  exchanges the code at the token endpoint (`OidcError` carries the HTTP
+  status), and decodes ID/access-token claims for the session identity - no
+  signature check in the browser, the BFF validates every token
+  server-side. `authMachine.ts` owns the lifecycle
+  (anonymous -LOGIN-> creatingRequest -> redirecting ->, on boot,
+  CODE_RECEIVED -> completing -> authenticated, with loginError states and
+  retry), and `AuthProvider.tsx` binds it to the browser: the PKCE pair is
+  persisted in sessionStorage across the redirect, the session in
+  localStorage (`postmaster.auth.session`), and the redirect callback query
+  is always stripped after consumption.
+- **Development mode**: with no `oidc` block in the embedded configuration
+  (`window.__POSTMASTER_CONFIG__` in `index.html`), the login panel offers a
+  development-token path so the SPA runs against the local BFF without an
+  identity provider.
+- **App shell** (`frontend/src/appShell/AppShell.tsx`): header with the
+  signed-in user and sign-out, module navigation over the seven ErpLight
+  data modules (`modules.ts`: party, products, orders, inventory, finance,
+  hr, projects) rendering the schema-driven module forms, plus the messaging
+  view (`PostmasterClient`). The schema gateway client is created once; its
+  token provider always reads the current session token.
+- **Realtime feed** (`frontend/src/realtime/`): `realtimeMachine.ts` owns
+  the hub connection lifecycle (disconnected -CONNECT-> live [connecting ->
+  connected], retryable connectionLost, the invoked service owns and stops
+  the connection), `signalrConnection.ts` builds the `/hub` connection with
+  the access token and maps the M10 client events (`ReceiveMessage`,
+  `ReceiveGroupMessage`, `ReceiveBroadcast`) onto feed notifications, and
+  `RealtimeFeed.tsx` surfaces the connection status plus the newest
+  notifications (capped at 50).
+- **Unit tests**: jest suites cover the PKCE helpers (RFC vector), the OIDC
+  request/exchange plumbing (fetch mocked), the auth machine (PKCE flow,
+  state mismatch, dev login, logout), the realtime machine (connect,
+  notifications, cap, loss/reconnect, disconnect) and the module registry.
