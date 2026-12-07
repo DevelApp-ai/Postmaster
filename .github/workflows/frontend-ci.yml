@@ -5,8 +5,8 @@ name: Frontend CI
 # no package-lock.json in the repo, so the install step uses npm install (the
 # dependency graph is pinned by the npm registry state, same convention as
 # the other frontend CI lanes in the org). The @json-subschema-form packages
-# resolve from the npm registry (v0.1.0 staged-published and approved,
-# DevelApp-ai/json-subschema-form#34); the temporary build-from-tag
+# resolve from the npm registry (v0.1.0 staged-published and approved on
+# 2026-12-07, DevelApp-ai/json-subschema-form#34); the temporary build-from-tag
 # workaround from PR #7 is removed again.
 
 on:
